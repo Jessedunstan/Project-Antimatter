@@ -11,7 +11,7 @@
         "openAiApiKey": "ollama-local",
         "openAiModelId": "qwen2.5-coder:7b"
       },
-      "customInstructions": "Always read files before editing. Verify edits with pytest or project test commands. Keep patches minimal and deterministic."
+      "customInstructions": "Always read files before editing. Verify edits with pytest or project test commands. Keep patches minimal and deterministic. Use the antimatter-engine MCP tools for workspace semantic search, symbol lookup, background test jobs, and 3D asset generation."
     },
     {
       "slug": "antimatter-architect",
@@ -26,15 +26,5 @@
       },
       "customInstructions": "Design first-principles architectures, invariants, and verification plans before handing off implementation to antimatter-code."
     }
-  ],
-  "mcpServers": {
-    "antimatter-engine": {
-      "command": "C:/Users/para-/Documents/antigravity/Antimatter/.venv/Scripts/python.exe",
-      "args": ["-m", "antimatter.cli", "serve", "--host", "127.0.0.1", "--port", "8000"],
-      "env": {
-        "ANTIMATTER_PROFILE": "edge",
-        "ANTIMATTER_LLM_BACKEND": "ollama"
-      }
-    }
-  }
+  ]
 }

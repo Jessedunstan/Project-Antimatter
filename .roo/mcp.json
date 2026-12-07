@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "antimatter-engine": {
+      "command": "C:/Users/para-/Documents/antigravity/Antimatter/.venv/Scripts/python.exe",
+      "args": [
+        "-m",
+        "antimatter.cli",
+        "mcp-serve",
+        "--workspace",
+        "C:/Users/para-/Documents/antigravity/Antimatter"
+      ],
+      "env": {
+        "ANTIMATTER_PROFILE": "edge",
+        "ANTIMATTER_LLM_BACKEND": "ollama"
+      },
+      "alwaysAllow": [
+        "search_code",
+        "find_symbol",
+        "get_symbol_outline",
+        "worker_status",
+        "list_3d_assets"
+      ]
+    }
+  }
+}

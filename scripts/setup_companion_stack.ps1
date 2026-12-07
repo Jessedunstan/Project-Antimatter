@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Audit and optionally install/configure Antimatter's local companion stack
-    (Ollama env, llama.cpp, VSCodium + Roo Code, and optional WSL2/Docker/OpenHands).
+    (Ollama env, llama.cpp, Blender, VSCodium + Roo Code + Antimatter MCP, and optional Docker/OpenHands).
 .DESCRIPTION
     Defaults to -AuditOnly behavior (read-only checks) unless explicit action switches
     (-InstallVSCodium, -ConfigureRooCode) are supplied.
@@ -19,16 +19,31 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $RooModesSource = Join-Path $RepoRoot "docs\companion_stack\roo_modes.json"
+$RooMcpSource = Join-Path $RepoRoot ".roo\mcp.json"
 $RooConfigDir = Join-Path $env:APPDATA "VSCodium\User\globalStorage\rooveterinaryinc.roo-cline\settings"
 
 Write-Host "=== Antimatter Companion Stack Audit ==="
-$Tools = @("ollama", "llama-server", "codium", "docker", "wsl", "nvidia-smi")
+$Tools = @("ollama", "llama-server", "codium", "blender", "docker", "wsl", "nvidia-smi")
 foreach ($t in $Tools) {
     $cmd = Get-Command $t -ErrorAction SilentlyContinue
     if (-not $cmd -and $t -eq "llama-server") {
         $pkgBin = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\ggml.llamacpp*" -Recurse -Filter "llama-server.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($pkgBin) {
             Write-Host ("  [OK]   {0,-14} -> {1}" -f $t, $pkgBin.FullName)
+            continue
+        }
+    }
+    if (-not $cmd -and $t -eq "codium") {
+        $codiumBin = Get-ChildItem "$env:LOCALAPPDATA\Programs\VSCodium\bin\codium.cmd","$env:ProgramFiles\VSCodium\bin\codium.cmd" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($codiumBin) {
+            Write-Host ("  [OK]   {0,-14} -> {1}" -f $t, $codiumBin.FullName)
+            continue
+        }
+    }
+    if (-not $cmd -and $t -eq "blender") {
+        $blenderBin = Get-ChildItem "$env:ProgramFiles\Blender Foundation\Blender*\blender.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
+        if ($blenderBin) {
+            Write-Host ("  [OK]   {0,-14} -> {1}" -f $t, $blenderBin.FullName)
             continue
         }
     }
@@ -50,7 +65,7 @@ if ($CheckDockerOpenHands) {
     if ($dockerCmd) {
         docker info --format "Server={{.ServerVersion}} OS={{.OperatingSystem}}" 2>&1
     } else {
-        Write-Host "  Docker is not installed. See docs\companion_stack\SETUP_GUIDE.md section 4."
+        Write-Host "  Docker is not installed (deferred per hybrid 8GB VRAM + 32GB RAM consensus). See docs\companion_stack\SETUP_GUIDE.md section 1 & 4."
     }
 }
 
@@ -62,9 +77,12 @@ if ($AuditOnly -or (-not $InstallVSCodium -and -not $ConfigureRooCode)) {
 if ($InstallVSCodium) {
     Write-Host "Installing VSCodium via winget..."
     winget install --id VSCodium.VSCodium --silent --accept-package-agreements --accept-source-agreements
-    $codiumBin = Get-Command codium -ErrorAction SilentlyContinue
+    $codiumBin = Get-Command codium.cmd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+    if (-not $codiumBin) {
+        $codiumBin = Get-ChildItem "$env:LOCALAPPDATA\Programs\VSCodium\bin\codium.cmd","$env:ProgramFiles\VSCodium\bin\codium.cmd" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+    }
     if ($codiumBin) {
-        & $codiumBin.Source --install-extension rooveterinaryinc.roo-cline --force
+        & $codiumBin --install-extension rooveterinaryinc.roo-cline --force
     } else {
         Write-Host "VSCodium installed; open a new shell to install extension rooveterinaryinc.roo-cline."
     }
@@ -74,7 +92,11 @@ if ($ConfigureRooCode) {
     if (-not (Test-Path $RooModesSource)) {
         throw "Roo modes template missing: $RooModesSource"
     }
+    if (-not (Test-Path $RooMcpSource)) {
+        throw "Roo MCP template missing: $RooMcpSource"
+    }
     New-Item -ItemType Directory -Force -Path $RooConfigDir | Out-Null
     Copy-Item -Path $RooModesSource -Destination (Join-Path $RooConfigDir "custom_modes.json") -Force
-    Write-Host "Copied Roo Code mode configuration to $RooConfigDir\custom_modes.json"
+    Copy-Item -Path $RooMcpSource -Destination (Join-Path $RooConfigDir "mcp_settings.json") -Force
+    Write-Host "Configured Roo Code custom_modes.json and mcp_settings.json in $RooConfigDir"
 }

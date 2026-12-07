@@ -290,5 +290,15 @@ def worker_report(hours: float, output: str | None):
         queue.close()
 
 
+@main.command("mcp-serve")
+@click.option("--workspace", type=click.Path(file_okay=False), default=None, help="Workspace root directory")
+def mcp_serve(workspace: str | None):
+    """Start Project Antimatter stdio JSON-RPC 2.0 MCP server for VSCodium / Roo Code."""
+    from antimatter.mcp_server import AntimatterMCPServer
+    ws = Path(workspace).resolve() if workspace else get_settings().workspace_dir.resolve()
+    server = AntimatterMCPServer(workspace_dir=ws)
+    asyncio.run(server.run_stdio())
+
+
 if __name__ == "__main__":
     main()
