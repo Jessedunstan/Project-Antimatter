@@ -96,3 +96,46 @@ export interface SystemHealth {
     models?: string[];
   };
 }
+
+export type WorkerState = "idle" | "running" | "paused_manual" | "paused_gpu" | "error";
+export type JobKind = "deterministic_cmd" | "local_llm_task" | "vlm_audit";
+export type JobStatus = "pending" | "running" | "paused_gpu" | "completed" | "failed" | "cancelled";
+
+export interface GpuTelemetry {
+  available: boolean;
+  utilization_pct: number;
+  vram_used_mb: number;
+  vram_total_mb: number;
+  busy_processes: string[];
+}
+
+export interface BackgroundJob {
+  id: string;
+  name: string;
+  kind: JobKind;
+  payload: Record<string, any>;
+  status: JobStatus;
+  priority: number;
+  created_at: number;
+  started_at?: number | null;
+  finished_at?: number | null;
+  output_log: string;
+  error_message?: string | null;
+  tokens_saved_estimate: number;
+}
+
+export interface WorkerStatus {
+  state: WorkerState;
+  pause_reason?: string | null;
+  current_job_id?: string | null;
+  manual_paused: boolean;
+  gpu_paused: boolean;
+  gpu_pause_reason: string;
+  gpu: GpuTelemetry;
+  queue: {
+    counts: Record<string, number>;
+    total_jobs: number;
+    pending_llm_jobs: number;
+    tokens_saved_estimate: number;
+  };
+}

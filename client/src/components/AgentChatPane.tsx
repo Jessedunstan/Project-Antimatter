@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import {
   Send,
   Bot,
-  Terminal,
   Wrench,
   CheckCircle,
   AlertTriangle,
@@ -16,13 +15,13 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { api } from "../services/api";
-import { AgentTrajectory, SwarmTrajectory, SwarmStep } from "../types";
+import { AgentTrajectory, SwarmTrajectory } from "../types";
 
 export const AgentChatPane: React.FC = () => {
   const [mode, setMode] = useState<"react" | "swarm">("swarm");
   const [task, setTask] = useState("");
   const [targetFile, setTargetFile] = useState("antimatter/core/config.py");
-  const [testCommand, setTestCommand] = useState("");
+  const [testCommand] = useState("");
   const [running, setRunning] = useState(false);
 
   // ReAct Trajectory State

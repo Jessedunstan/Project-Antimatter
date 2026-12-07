@@ -7,7 +7,6 @@ import {
   RefreshCw,
   HardDrive,
   CheckCircle2,
-  AlertCircle,
 } from "lucide-react";
 import { api } from "../services/api";
 import { WorkspaceEntry, SubagentTelemetry, SystemHealth } from "../types";
@@ -73,11 +72,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Navigation Views */}
       <div className="flex border-b border-[#2b2e37] bg-[#141518]">
-        {["editor", "canvas", "terminal"].map((view) => (
+        {["editor", "canvas", "terminal", "worker"].map((view) => (
           <button
             key={view}
             onClick={() => onSelectView(view)}
-            className={`flex-1 py-2 text-center uppercase tracking-wider font-semibold ${
+            className={`flex-1 py-2 text-center uppercase tracking-wider font-semibold text-[10px] ${
               activeView === view
                 ? "text-blue-400 border-b-2 border-blue-500 bg-[#1e2026]"
                 : "text-[#9da3ae] hover:text-white"

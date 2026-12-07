@@ -11,7 +11,6 @@ interface MonacoEditorProps {
 
 export const MonacoEditor: React.FC<MonacoEditorProps> = ({
   currentFile,
-  onRunAgentOnCode,
 }) => {
   const [content, setContent] = useState<string>("// Open a file from explorer to edit");
   const [loading, setLoading] = useState<boolean>(false);

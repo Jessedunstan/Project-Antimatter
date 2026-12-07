@@ -8,7 +8,6 @@ import {
   ZoomIn,
   ZoomOut,
   Maximize2,
-  ExternalLink,
 } from "lucide-react";
 import { api } from "../services/api";
 import { ArtifactMeta } from "../types";
@@ -35,8 +34,6 @@ export const CanvasPane: React.FC = () => {
   useEffect(() => {
     fetchArtifacts();
   }, []);
-
-  const selectedArtifact = artifacts.find((a) => a.id === selectedId);
 
   const getBadgeIcon = (type: string) => {
     switch (type) {

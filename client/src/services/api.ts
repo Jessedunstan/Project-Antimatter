@@ -1,11 +1,15 @@
 import {
   ArtifactMeta,
+  BackgroundJob,
   CommandResult,
+  Diagnostic,
+  JobKind,
   SystemHealth,
   SubagentTelemetry,
   WorkspaceEntry,
   AgentTrajectory,
   SwarmTrajectory,
+  WorkerStatus,
 } from "../types";
 
 const BASE_URL = "http://127.0.0.1:8000";
@@ -29,6 +33,17 @@ export const api = {
     if (!res.ok) throw new Error(`Failed to read file: ${path}`);
     const data = await res.json();
     return data.content;
+  },
+
+  async getDiagnostics(path: string): Promise<Diagnostic[]> {
+    try {
+      const res = await fetch(`${BASE_URL}/context/diagnostics?path=${encodeURIComponent(path)}`);
+      if (!res.ok) return [];
+      const data = await res.json();
+      return data.diagnostics || [];
+    } catch {
+      return [];
+    }
   },
 
   async writeFile(path: string, content: string): Promise<number> {
@@ -108,5 +123,75 @@ export const api = {
 
   getArtifactHtmlUrl(id: string): string {
     return `${BASE_URL}/artifacts/${id}/html`;
+  },
+
+  async getWorkerStatus(): Promise<WorkerStatus> {
+    const res = await fetch(`${BASE_URL}/worker/status`);
+    if (!res.ok) throw new Error("Failed to fetch worker status");
+    return res.json();
+  },
+
+  async listWorkerJobs(status?: string, limit = 50): Promise<BackgroundJob[]> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (status) query.set("status", status);
+    const res = await fetch(`${BASE_URL}/worker/jobs?${query.toString()}`);
+    if (!res.ok) throw new Error("Failed to list worker jobs");
+    const data = await res.json();
+    return data.jobs;
+  },
+
+  async enqueueWorkerJob(params: {
+    name: string;
+    kind: JobKind;
+    payload: Record<string, any>;
+    priority?: number;
+  }): Promise<BackgroundJob> {
+    const res = await fetch(`${BASE_URL}/worker/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+    if (!res.ok) throw new Error("Failed to enqueue job");
+    return res.json();
+  },
+
+  async cancelWorkerJob(jobId: string): Promise<BackgroundJob> {
+    const res = await fetch(`${BASE_URL}/worker/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: "POST",
+    });
+    if (!res.ok) throw new Error("Failed to cancel job");
+    return res.json();
+  },
+
+  async pauseWorker(reason = "Paused via UI"): Promise<WorkerStatus> {
+    const res = await fetch(`${BASE_URL}/worker/pause`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) throw new Error("Failed to pause worker");
+    return res.json();
+  },
+
+  async resumeWorker(): Promise<WorkerStatus> {
+    const res = await fetch(`${BASE_URL}/worker/resume`, { method: "POST" });
+    if (!res.ok) throw new Error("Failed to resume worker");
+    return res.json();
+  },
+
+  async runWorkerOnce(): Promise<{ executed: boolean; job: BackgroundJob | null; status: WorkerStatus }> {
+    const res = await fetch(`${BASE_URL}/worker/run-once`, { method: "POST" });
+    if (!res.ok) throw new Error("Failed to trigger worker run-once");
+    return res.json();
+  },
+
+  async generateWorkerReport(sinceHours = 24, writeToWorkspace = true): Promise<{ markdown: string; written_to?: string | null }> {
+    const res = await fetch(`${BASE_URL}/worker/report`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ since_hours: sinceHours, write_to_workspace: writeToWorkspace }),
+    });
+    if (!res.ok) throw new Error("Failed to generate worker report");
+    return res.json();
   },
 };
