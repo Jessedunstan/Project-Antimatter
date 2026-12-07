@@ -15,6 +15,8 @@ from antimatter.agent.types import AgentStatus, AgentStep, AgentTrajectory
 from antimatter.agent.compactor import ContextCompactor
 from antimatter.agent.skills.loader import SkillLoader
 from antimatter.brain.client import LocalLLMClient
+from antimatter.brain.context_pruner import prune_to_token_budget
+from antimatter.brain.model_hub import DualModelHub, TaskKind
 from antimatter.brain.tool_extractor import ToolCallExtractor
 from antimatter.brain.types import (
     ChatMessage,
@@ -55,18 +57,57 @@ class AgentReActLoop:
         max_steps: int = 15,
         allowed_tools: Optional[List[str]] = None,
         model: Optional[str] = None,
+        model_hub: Optional[DualModelHub] = None,
     ):
         settings = get_settings()
+        self.settings = settings
         self.workspace_dir = (workspace_dir or settings.workspace_dir).resolve()
         self.llm_client = llm_client or LocalLLMClient(settings)
         self.tool_registry = tool_registry or build_default_tool_registry(self.workspace_dir)
         self.code_intel = code_intel or CodeIntelligenceService(workspace_dir=self.workspace_dir)
-        self.compactor = compactor or ContextCompactor(max_token_budget=8192)
+        self.compactor = compactor or ContextCompactor(max_token_budget=settings.compactor_budget_tokens)
         self.skill_loader = skill_loader
         self.max_steps = max_steps
         self.allowed_tools = allowed_tools
         self.model = model
+        self.model_hub = model_hub
 
+    def _select_model(self) -> Optional[str]:
+        """Explicit model wins; otherwise the hub routes deep-reasoning work by VRAM availability."""
+        if self.model is not None:
+            return self.model
+        if self.model_hub is not None:
+            return self.model_hub.route_model(TaskKind.ARCHITECT)
+        return None
+
+    def _build_retrieval_context(self, results) -> List[str]:
+        """Render retrieved files: the top hit's file intact, other Python files AST-pruned to budget."""
+        if not results:
+            return []
+        files: dict[str, str] = {}
+        for r in results:
+            fp = r.chunk.file_path
+            if fp in files or not fp.endswith(".py"):
+                continue
+            try:
+                p = Path(fp)
+                p = p if p.is_absolute() else self.workspace_dir / p
+                files[fp] = p.read_text(encoding="utf-8")
+            except OSError:
+                continue
+        target = results[0].chunk.file_path
+        pruned = (
+            prune_to_token_budget(files, target, max_tokens=self.settings.retrieval_budget_tokens)
+            if target in files else {}
+        )
+        blocks = [f"### Context: {fp}\n```python\n{src}\n```" for fp, src in pruned.items()]
+        for r in results:  # non-Python (or unreadable) hits keep their raw chunk
+            if r.chunk.file_path not in pruned:
+                blocks.append(
+                    f"### Context: {r.chunk.file_path} ({r.chunk.name}, L{r.chunk.start_line}-L{r.chunk.end_line})\n"
+                    f"```\n{r.chunk.content}\n```"
+                )
+        return blocks
     async def run(
         self,
         task: str,
@@ -80,11 +121,7 @@ class AgentReActLoop:
         context_snippets = []
         try:
             results = self.code_intel.semantic_search(task, limit=3)
-            for r in results:
-                context_snippets.append(
-                    f"### Context: {r.chunk.file_path} ({r.chunk.name}, L{r.chunk.start_line}-L{r.chunk.end_line})\n"
-                    f"```\n{r.chunk.content}\n```"
-                )
+            context_snippets = self._build_retrieval_context(results)
         except Exception as e:
             logger.debug("Code intelligence pre-retrieval skipped: %s", e)
 
@@ -119,9 +156,10 @@ class AgentReActLoop:
 
             # Request LLM completion
             try:
-                if self.model is not None:
+                step_model = self._select_model()
+                if step_model is not None:
                     response_msg = await self.llm_client.chat(
-                        messages, tools=tool_defs, model=self.model
+                        messages, tools=tool_defs, model=step_model
                     )
                 else:
                     response_msg = await self.llm_client.chat(messages, tools=tool_defs)
@@ -163,6 +201,7 @@ class AgentReActLoop:
                 )
                 if has_malformed_markup and not retried_malformed and step_idx < self.max_steps:
                     retried_malformed = True
+                    trajectory.malformed_retries += 1
                     messages.append(
                         ChatMessage(
                             role=ChatRole.USER,

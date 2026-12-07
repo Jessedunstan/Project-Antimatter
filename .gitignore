@@ -56,3 +56,5 @@ test_del/
 *~
 .DS_Store
 Thumbs.db
+
+telemetry/

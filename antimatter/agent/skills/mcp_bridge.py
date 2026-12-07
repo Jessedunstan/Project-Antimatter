@@ -156,11 +156,12 @@ class MCPClient:
             t_desc = tool_meta.get("description", f"MCP Tool: {tool_meta.get('name')}")
             input_schema = tool_meta.get("inputSchema", {"type": "object", "properties": {}})
 
-            # Create closure for execution
+            # Create closure for execution (bind the name per-iteration: late binding would
+            # route every tool to the last discovered one)
             original_name = tool_meta.get("name")
 
-            async def _executor(**kwargs) -> str:
-                return await self.call_tool(original_name, kwargs)
+            async def _executor(_orig: str = original_name, **kwargs) -> str:
+                return await self.call_tool(_orig, kwargs)
 
             # Build RegisteredTool directly
             reg_tool = RegisteredTool(_executor, name=t_name, description=t_desc)
@@ -174,3 +175,21 @@ class MCPClient:
             )
             registry._tools[t_name] = reg_tool
             logger.info("Registered MCP tool '%s' into agent registry.", t_name)
+
+
+async def start_mcp_servers(servers: Dict[str, List[str]]) -> List[MCPClient]:
+    """Connect every configured MCP server (settings.mcp_servers); return the connected clients."""
+    clients: List[MCPClient] = []
+    for name, cmd in servers.items():
+        client = MCPClient(list(cmd), server_name=name)
+        if await client.connect():
+            clients.append(client)
+        else:
+            logger.error("MCP server '%s' failed to start; skipping.", name)
+    return clients
+
+
+async def stop_mcp_servers(clients: List[MCPClient]) -> None:
+    """Terminate all connected MCP servers."""
+    for client in clients:
+        await client.disconnect()

@@ -37,3 +37,4 @@ class AgentTrajectory(BaseModel):
     error_message: Optional[str] = None
     checkpoint_id: Optional[str] = None
     total_tokens: int = 0
+    malformed_retries: int = 0

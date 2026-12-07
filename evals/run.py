@@ -50,6 +50,10 @@ class TaskEvalResult:
     agent_status: str
     error_message: Optional[str] = None
     tools_invoked: List[str] = field(default_factory=list)
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    model_turns: int = 0
+    inference_sec: float = 0.0
 
 
 def _run_pytest_in_workspace(workspace_dir: Path, test_filename: str, timeout_sec: int = 20) -> tuple[bool, str]:
@@ -109,6 +113,11 @@ async def evaluate_task_on_model(
         # 4. Run pytest to verify whether the bug in source_filename was genuinely repaired
         post_passed, _ = _run_pytest_in_workspace(ws_path, task.test_filename)
 
+        usage = loop.llm_client.usage_log
+        prompt_tokens = sum(u.prompt_eval_count for u in usage)
+        completion_tokens = sum(u.eval_count for u in usage)
+        inference_sec = round(sum(u.total_duration_ns for u in usage) / 1e9, 2)
+
         # 5. Collect telemetry from trajectory steps
         steps_taken = len(trajectory.steps)
         tool_calls_count = 0
@@ -136,6 +145,10 @@ async def evaluate_task_on_model(
             agent_status=trajectory.status.value,
             error_message=trajectory.error_message,
             tools_invoked=tools_invoked,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            model_turns=len(usage),
+            inference_sec=inference_sec,
         )
 
 
@@ -149,8 +162,8 @@ def format_markdown_report(
         "",
         "## 1. Aggregate Model Scoreboard",
         "",
-        "| Model | Tasks Passed | Pass Rate | Avg Steps | Total Tool Calls | Tool Call Errors | Avg Wall Time (s) | Total Time (s) |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Model | Tasks Passed | Pass Rate | Avg Steps | Total Tool Calls | Tool Call Errors | Avg Wall Time (s) | Total Time (s) | Prompt Tok | Gen Tok | Model Turns |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
 
     for model_name, res_list in results_by_model.items():
@@ -165,15 +178,17 @@ def format_markdown_report(
 
         lines.append(
             f"| `{model_name}` | **{passed} / {total}** | **{pass_rate:.1f}%** | "
-            f"{avg_steps:.2f} | {total_tcs} | {total_errs} | {avg_time:.2f}s | {total_time:.1f}s |"
+            f"{avg_steps:.2f} | {total_tcs} | {total_errs} | {avg_time:.2f}s | {total_time:.1f}s | "
+            f"{sum(r.prompt_tokens for r in res_list)} | {sum(r.completion_tokens for r in res_list)} | "
+            f"{sum(r.model_turns for r in res_list)} |"
         )
 
     lines.extend([
         "",
         "## 2. Per-Task Breakdown",
         "",
-        "| Task ID | Bug Description | Model | Result | Steps | Tool Calls | Tool Errors | Time (s) | Tools Used |",
-        "| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |",
+        "| Task ID | Bug Description | Model | Result | Steps | Tool Calls | Tool Errors | Time (s) | Prompt Tok | Gen Tok | Tools Used |",
+        "| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |",
     ])
 
     for task in tasks:
@@ -186,7 +201,7 @@ def format_markdown_report(
             lines.append(
                 f"| `{task.task_id}` | {task.title} | `{model_name}` | **{badge}** | "
                 f"{match.steps_taken} | {match.tool_calls_count} | {match.tool_errors_count} | "
-                f"{match.wall_time_sec:.2f}s | `{tools_str}` |"
+                f"{match.wall_time_sec:.2f}s | {match.prompt_tokens} | {match.completion_tokens} | `{tools_str}` |"
             )
 
     lines.append("")
@@ -198,6 +213,7 @@ async def run_benchmark(
     max_steps: int = 6,
     task_filter: Optional[str] = None,
     output_dir: Optional[Path] = None,
+    label: str = "latest",
 ) -> Dict[str, Any]:
     """Run the full autonomous bug-repair benchmark across all specified models."""
     all_tasks = get_benchmark_tasks()
@@ -220,7 +236,8 @@ async def run_benchmark(
             status_label = "PASS" if res.passed else "FAIL"
             print(
                 f"{status_label} (steps={res.steps_taken}, calls={res.tool_calls_count}, "
-                f"errors={res.tool_errors_count}, time={res.wall_time_sec:.2f}s)"
+                f"errors={res.tool_errors_count}, time={res.wall_time_sec:.2f}s, "
+                f"prompt_tok={res.prompt_tokens}, gen_tok={res.completion_tokens})"
             )
 
     md_report = format_markdown_report(results_by_model, all_tasks)
@@ -239,8 +256,8 @@ async def run_benchmark(
         },
     }
 
-    (out_dir / "latest_benchmark.json").write_text(json.dumps(json_payload, indent=2), encoding="utf-8")
-    (out_dir / "latest_benchmark.md").write_text(md_report, encoding="utf-8")
+    (out_dir / f"{label}_benchmark.json").write_text(json.dumps(json_payload, indent=2), encoding="utf-8")
+    (out_dir / f"{label}_benchmark.md").write_text(md_report, encoding="utf-8")
     return json_payload
 
 
@@ -264,8 +281,9 @@ def main() -> None:
         default=None,
         help="Optional substring filter on task_id.",
     )
+    parser.add_argument("--label", default="latest", help="Result file prefix, e.g. before / after.")
     args = parser.parse_args()
-    asyncio.run(run_benchmark(models=args.models, max_steps=args.max_steps, task_filter=args.task))
+    asyncio.run(run_benchmark(models=args.models, max_steps=args.max_steps, task_filter=args.task, label=args.label))
 
 
 if __name__ == "__main__":

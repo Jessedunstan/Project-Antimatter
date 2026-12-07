@@ -37,8 +37,8 @@ class ModelSpec(BaseModel):
 class DualModelVRAMCoordinator:
     """Monitors and arbitrates VRAM consumption across concurrent local models."""
 
-    def __init__(self, max_vram_mb: int = 8192):
-        self.max_vram_mb = max_vram_mb
+    def __init__(self, max_vram_mb: Optional[int] = None):
+        self.max_vram_mb = max_vram_mb if max_vram_mb is not None else get_settings().max_vram_mb
         self.allocated_models: Dict[str, ModelSpec] = {}
 
     @property
@@ -97,27 +97,27 @@ class DualModelHub:
     def __init__(
         self,
         settings: Optional[AntimatterSettings] = None,
-        max_vram_mb: int = 8192,
+        max_vram_mb: Optional[int] = None,
         fast_model_name: Optional[str] = None,
         reasoning_model_name: Optional[str] = None,
     ):
         self.settings = settings or get_settings()
         self.arbiter = DualModelVRAMCoordinator(max_vram_mb=max_vram_mb)
 
-        fast_name = fast_model_name or getattr(self.settings, "autocomplete_model", "qwen2.5-coder:1.5b")
+        fast_name = fast_model_name or self.settings.autocomplete_model
         reasoning_name = reasoning_model_name or self.settings.planner_model
 
         self.fast_tier = ModelSpec(
             name=fast_name,
-            vram_estimate_mb=1800,  # ~1.8GB for 1B/3B Q4 model
-            context_window=8192,
+            vram_estimate_mb=self.settings.autocomplete_vram_mb,
+            context_window=self.settings.num_ctx,
             is_loaded=True,
             priority=2,
         )
         self.reasoning_tier = ModelSpec(
             name=reasoning_name,
-            vram_estimate_mb=5000,  # ~5.0GB for 7B/8B Q4 model
-            context_window=16384,
+            vram_estimate_mb=self.settings.planner_vram_mb,
+            context_window=self.settings.num_ctx,
             is_loaded=False,
             priority=3,
         )

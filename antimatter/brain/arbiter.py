@@ -38,10 +38,14 @@ class VRAMArbiter:
 
     def __init__(
         self,
-        total_vram_mb: int = 8192,
-        vram_headroom_mb: int = 1024,
+        total_vram_mb: Optional[int] = None,
+        vram_headroom_mb: Optional[int] = None,
         ollama_base_url: str = "http://127.0.0.1:11434",
     ):
+        from antimatter.core.config import get_settings
+        _s = get_settings()
+        total_vram_mb = _s.max_vram_mb if total_vram_mb is None else total_vram_mb
+        vram_headroom_mb = _s.vram_headroom_mb if vram_headroom_mb is None else vram_headroom_mb
         self.total_vram_mb = total_vram_mb
         self.vram_headroom_mb = vram_headroom_mb
         self.usable_vram_mb = max(1024, total_vram_mb - vram_headroom_mb)

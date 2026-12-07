@@ -16,10 +16,13 @@ class ContextCompactor:
 
     def __init__(
         self,
-        max_token_budget: int = 8192,
+        max_token_budget: Optional[int] = None,
         preserve_recent_turns: int = 6,
         chars_per_token_est: float = 3.8,
     ):
+        if max_token_budget is None:
+            from antimatter.core.config import get_settings
+            max_token_budget = get_settings().compactor_budget_tokens
         self.max_token_budget = max_token_budget
         self.preserve_recent_turns = preserve_recent_turns
         self.chars_per_token_est = chars_per_token_est

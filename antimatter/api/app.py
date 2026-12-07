@@ -6,6 +6,7 @@ Exposes sovereign local APIs for Desktop Shell (Tauri v2), Web GUI, and CLI.
 from __future__ import annotations
 import asyncio
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, HTTPException, Query
@@ -27,6 +28,9 @@ from antimatter.brain.types import ChatMessage, ChatRole
 from antimatter.tools.fs_manager import FileSystemManager
 from antimatter.tools.terminal import TerminalSandbox
 from antimatter.brain.arbiter import VRAMArbiter, ModelTier
+from antimatter.brain.model_hub import DualModelHub, TaskKind
+from antimatter.agent.skills.mcp_bridge import start_mcp_servers, stop_mcp_servers
+from antimatter.tools import build_default_tool_registry
 from antimatter.agent.event_bus import AgentEventBus, AgentMessage
 from antimatter.agent.relay import SpecialistRelayEngine, SpecialistDomain, RelayBaton
 from antimatter.agent.specialists.steering import SteeringSpecialist
@@ -41,6 +45,11 @@ class RelayConsultRequest(BaseModel):
     domain: str
     prompt: str
     context_data: Dict[str, Any] = {}
+
+
+class SpeculativePatchRequest(BaseModel):
+    prompt: str
+    syntax_check: bool = True
 
 
 class FuzzRunRequest(BaseModel):
@@ -102,9 +111,22 @@ def create_app() -> FastAPI:
     artifact_manager = ArtifactManager(workspace_root / ".antimatter" / "artifacts")
     supervisor = SubagentSupervisor(workspace_root)
     llm_client = LocalLLMClient(settings)
+    model_hub = DualModelHub(settings)
+    mcp_clients: list = []
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        mcp_clients.extend(await start_mcp_servers(settings.mcp_servers))
+        try:
+            yield
+        finally:
+            await stop_mcp_servers(mcp_clients)
+            mcp_clients.clear()
 
     # Multi-Agent Relay & VRAM Arbiter Mesh
-    vram_arbiter = VRAMArbiter(total_vram_mb=8192, vram_headroom_mb=1024)
+    vram_arbiter = VRAMArbiter(
+        total_vram_mb=settings.max_vram_mb, vram_headroom_mb=settings.vram_headroom_mb
+    )
     event_bus = AgentEventBus()
     relay_engine = SpecialistRelayEngine(arbiter=vram_arbiter, event_bus=event_bus, llm_client=llm_client)
 
@@ -123,6 +145,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Antimatter Sovereign Engine API",
         version=settings.version,
+        lifespan=lifespan,
         description="Local offline API for Code Intelligence, Inference, and Autonomous Agent Runtime",
     )
 
@@ -199,9 +222,10 @@ def create_app() -> FastAPI:
     @app.post("/autocomplete")
     async def inline_autocomplete(req: AutocompleteRequest):
         """Perform Fill-In-the-Middle (FIM) tab completion using local model."""
+        autocomplete_model = model_hub.route_model(TaskKind.AUTOCOMPLETE)
         prompt = (
             f"<｜fim begin｜>{req.prefix}<｜fim hole｜>{req.suffix}<｜fim end｜>"
-            if "qwen" in settings.autocomplete_model.lower()
+            if "qwen" in autocomplete_model.lower()
             else f"<PRE> {req.prefix} <SUF>{req.suffix} <MID>"
         )
 
@@ -215,7 +239,7 @@ def create_app() -> FastAPI:
         text_parts = []
         async for chunk in llm_client.stream_chat(
             messages=messages,
-            model=settings.autocomplete_model,
+            model=autocomplete_model,
             temperature=0.1,
         ):
             if chunk.delta_text:
@@ -223,6 +247,19 @@ def create_app() -> FastAPI:
 
         completion = "".join(text_parts).strip("\n\r`")
         return {"completion": completion}
+
+    @app.post("/patch/speculative")
+    async def speculative_patch(req: SpeculativePatchRequest):
+        """Draft a Python patch with the fast model and AST-validate it before it is trusted."""
+        candidate = await model_hub.generate_speculative_patch(req.prompt, syntax_check=req.syntax_check)
+        return candidate.model_dump()
+
+    @app.get("/mcp/tools")
+    async def list_mcp_tools():
+        return {
+            "servers": [c.server_name for c in mcp_clients],
+            "tools": [f"{c.server_name}_{t.get('name')}" for c in mcp_clients for t in c._discovered_tools],
+        }
 
     # ------------------------------------------------------------------------
     # 4. WORKSPACE & FILE OPERATIONS
@@ -255,7 +292,12 @@ def create_app() -> FastAPI:
     @app.post("/agent/run")
     async def run_agent(req: ChatRequest):
         ws = Path(req.workspace_dir or settings.workspace_dir).resolve()
-        agent = AgentReActLoop(workspace_dir=ws, max_steps=req.max_steps)
+        registry = build_default_tool_registry(ws)
+        for client in mcp_clients:
+            client.register_tools_into_registry(registry)
+        agent = AgentReActLoop(
+            workspace_dir=ws, max_steps=req.max_steps, tool_registry=registry, model_hub=model_hub
+        )
         trajectory = await agent.run(task=req.task)
         return trajectory.model_dump()
 
