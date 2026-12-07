@@ -1,0 +1,40 @@
+{
+  "customModes": [
+    {
+      "slug": "antimatter-code",
+      "name": "Antimatter Code (100% GPU 7B)",
+      "roleDefinition": "Fast sovereign local coding and surgical file editing agent running 100% inside 8 GB VRAM.",
+      "groups": ["read", "edit", "command", "mcp"],
+      "apiConfiguration": {
+        "apiProvider": "openai",
+        "openAiBaseUrl": "http://127.0.0.1:11434/v1",
+        "openAiApiKey": "ollama-local",
+        "openAiModelId": "qwen2.5-coder:7b"
+      },
+      "customInstructions": "Always read files before editing. Verify edits with pytest or project test commands. Keep patches minimal and deterministic."
+    },
+    {
+      "slug": "antimatter-architect",
+      "name": "Antimatter Architect (Hybrid VRAM+RAM)",
+      "roleDefinition": "Deep planning, physics-invariant auditing, and multi-file system architect running via llama-server across 8 GB VRAM + 32 GB RAM.",
+      "groups": ["read", "mcp"],
+      "apiConfiguration": {
+        "apiProvider": "openai",
+        "openAiBaseUrl": "http://127.0.0.1:8080/v1",
+        "openAiApiKey": "llamacpp-local",
+        "openAiModelId": "qwen3-coder-30b-a3b-q4_k_m"
+      },
+      "customInstructions": "Design first-principles architectures, invariants, and verification plans before handing off implementation to antimatter-code."
+    }
+  ],
+  "mcpServers": {
+    "antimatter-engine": {
+      "command": "C:/Users/para-/Documents/antigravity/Antimatter/.venv/Scripts/python.exe",
+      "args": ["-m", "antimatter.cli", "serve", "--host", "127.0.0.1", "--port", "8000"],
+      "env": {
+        "ANTIMATTER_PROFILE": "edge",
+        "ANTIMATTER_LLM_BACKEND": "ollama"
+      }
+    }
+  }
+}
