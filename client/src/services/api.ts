@@ -1,12 +1,12 @@
 import {
   ArtifactMeta,
+  Asset3DBundle,
   BackgroundJob,
   CommandResult,
-  Diagnostic,
   JobKind,
+  StagingScenario,
   SystemHealth,
   SubagentTelemetry,
-  WorkspaceEntry,
   AgentTrajectory,
   SwarmTrajectory,
   WorkerStatus,
@@ -21,42 +21,6 @@ export const api = {
     return res.json();
   },
 
-  async listFiles(subpath = ""): Promise<WorkspaceEntry[]> {
-    const res = await fetch(`${BASE_URL}/files?subpath=${encodeURIComponent(subpath)}`);
-    if (!res.ok) throw new Error("Failed to list files");
-    const data = await res.json();
-    return data.entries;
-  },
-
-  async readFile(path: string): Promise<string> {
-    const res = await fetch(`${BASE_URL}/file/read?path=${encodeURIComponent(path)}`);
-    if (!res.ok) throw new Error(`Failed to read file: ${path}`);
-    const data = await res.json();
-    return data.content;
-  },
-
-  async getDiagnostics(path: string): Promise<Diagnostic[]> {
-    try {
-      const res = await fetch(`${BASE_URL}/context/diagnostics?path=${encodeURIComponent(path)}`);
-      if (!res.ok) return [];
-      const data = await res.json();
-      return data.diagnostics || [];
-    } catch {
-      return [];
-    }
-  },
-
-  async writeFile(path: string, content: string): Promise<number> {
-    const res = await fetch(`${BASE_URL}/file/write`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, content }),
-    });
-    if (!res.ok) throw new Error("Failed to write file");
-    const data = await res.json();
-    return data.bytes_written;
-  },
-
   async runTerminal(command: string): Promise<CommandResult> {
     const res = await fetch(`${BASE_URL}/terminal/execute`, {
       method: "POST",
@@ -65,21 +29,6 @@ export const api = {
     });
     if (!res.ok) throw new Error("Terminal execution failed");
     return res.json();
-  },
-
-  async getAutocomplete(prefix: string, suffix: string, filePath?: string): Promise<string> {
-    try {
-      const res = await fetch(`${BASE_URL}/autocomplete`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prefix, suffix, file_path: filePath }),
-      });
-      if (!res.ok) return "";
-      const data = await res.json();
-      return data.completion || "";
-    } catch {
-      return "";
-    }
   },
 
   async runAgent(task: string, maxSteps = 15): Promise<AgentTrajectory> {
@@ -193,5 +142,34 @@ export const api = {
     });
     if (!res.ok) throw new Error("Failed to generate worker report");
     return res.json();
+  },
+
+  async list3DAssets(): Promise<{ blender_available: boolean; blender_path: string | null; assets: Asset3DBundle[] }> {
+    const res = await fetch(`${BASE_URL}/assets3d`);
+    if (!res.ok) throw new Error("Failed to list 3D assets");
+    return res.json();
+  },
+
+  get3DAssetFileUrl(assetId: string, filename: string): string {
+    return `${BASE_URL}/assets3d/${encodeURIComponent(assetId)}/file/${encodeURIComponent(filename)}`;
+  },
+
+  async open3DAssetInBlender(assetId: string): Promise<void> {
+    const res = await fetch(`${BASE_URL}/assets3d/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ asset_id: assetId }),
+    });
+    if (!res.ok) {
+      const detail = await res.text();
+      throw new Error(detail || "Failed to open asset in Blender");
+    }
+  },
+
+  async listStagingScenarios(): Promise<StagingScenario[]> {
+    const res = await fetch(`${BASE_URL}/staging/scenarios`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return data.scenarios || [];
   },
 };

@@ -98,8 +98,27 @@ export interface SystemHealth {
 }
 
 export type WorkerState = "idle" | "running" | "paused_manual" | "paused_gpu" | "error";
-export type JobKind = "deterministic_cmd" | "local_llm_task" | "vlm_audit";
+export type JobKind = "deterministic_cmd" | "local_llm_task" | "vlm_audit" | "asset_3d_gen";
 export type JobStatus = "pending" | "running" | "paused_gpu" | "completed" | "failed" | "cancelled";
+
+export interface Asset3DBundle {
+  asset_id: string;
+  prompt: string;
+  mode: string;
+  generator: string;
+  vertices?: number;
+  faces?: number;
+  files: string[];
+  output_dir?: string;
+}
+
+export interface StagingScenario {
+  id: string;
+  path: string;
+  has_readme: boolean;
+  proof_count: number;
+  proof_files: string[];
+}
 
 export interface GpuTelemetry {
   available: boolean;

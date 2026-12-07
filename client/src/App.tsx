@@ -1,15 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { Sidebar } from "./components/Sidebar";
-import { MonacoEditor } from "./components/MonacoEditor";
+import { ControlView, Sidebar } from "./components/Sidebar";
 import { AgentChatPane } from "./components/AgentChatPane";
 import { BackgroundWorkerPanel } from "./components/BackgroundWorkerPanel";
 import { CanvasPane } from "./components/CanvasPane";
+import { Studio3DPane } from "./components/Studio3DPane";
 import { TerminalPane } from "./components/TerminalPane";
 import { api } from "./services/api";
 
 export const App: React.FC = () => {
-  const [currentFile, setCurrentFile] = useState<string>("pyproject.toml");
-  const [activeView, setActiveView] = useState<string>("editor");
+  const [activeView, setActiveView] = useState<ControlView>("worker");
+  const [showAgentDrawer, setShowAgentDrawer] = useState<boolean>(false);
 
   useEffect(() => {
     let unsubs: Array<() => void> = [];
@@ -20,6 +20,7 @@ export const App: React.FC = () => {
           listen("worker-pause", () => void api.pauseWorker("Paused from Windows Tray")),
           listen("worker-resume", () => void api.resumeWorker()),
           listen("worker-open-dashboard", () => setActiveView("worker")),
+          listen("worker-open-studio3d", () => setActiveView("studio3d")),
         ]);
       } catch {
         // Browser mode without Tauri runtime
@@ -32,27 +33,24 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#121316] select-none">
-      {/* Left Sovereign Navigation & File Explorer */}
+      {/* Left Sovereign Control Center Navigation */}
       <Sidebar
-        currentFile={currentFile}
-        onSelectFile={(path) => {
-          setCurrentFile(path);
-          setActiveView("editor");
-        }}
         activeView={activeView}
         onSelectView={setActiveView}
+        showAgentDrawer={showAgentDrawer}
+        onToggleAgentDrawer={() => setShowAgentDrawer((v) => !v)}
       />
 
       {/* Center Dynamic Surface */}
       <div className="flex-1 flex overflow-hidden">
-        {activeView === "editor" && <MonacoEditor currentFile={currentFile} />}
+        {activeView === "worker" && <BackgroundWorkerPanel />}
+        {activeView === "studio3d" && <Studio3DPane />}
         {activeView === "canvas" && <CanvasPane />}
         {activeView === "terminal" && <TerminalPane />}
-        {activeView === "worker" && <BackgroundWorkerPanel />}
       </div>
 
-      {/* Right Sovereign Agent ReAct Loop */}
-      <AgentChatPane />
+      {/* Optional Right Sovereign Agent Drawer */}
+      {showAgentDrawer && <AgentChatPane />}
     </div>
   );
 };

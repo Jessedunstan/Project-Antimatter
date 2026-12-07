@@ -12,11 +12,11 @@
   "app": {
     "windows": [
       {
-        "title": "Project Antimatter — Sovereign Agentic IDE",
-        "width": 1440,
-        "height": 900,
-        "minWidth": 1024,
-        "minHeight": 700,
+        "title": "Project Antimatter — Control Center",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 900,
+        "minHeight": 620,
         "resizable": true,
         "fullscreen": false,
         "decorations": true,
@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' http://localhost:* ws://localhost:* https://cdn.jsdelivr.net"
+      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' http://127.0.0.1:* http://localhost:* ws://localhost:*"
     }
   },
   "bundle": {
