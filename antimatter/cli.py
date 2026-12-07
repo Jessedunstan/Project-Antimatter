@@ -17,6 +17,7 @@ from rich.tree import Tree
 from antimatter.core.config import get_settings
 from antimatter.context.service import CodeIntelligenceService
 from antimatter.agent.loop import AgentReActLoop
+from antimatter.worker import BackgroundWorker, JobKind, SqliteJobQueue
 
 console = Console()
 
@@ -188,6 +189,105 @@ def serve(host: str, port: int):
     import uvicorn
     console.print(f"[bold green]Starting Antimatter Server on {host}:{port}...[/bold green]")
     uvicorn.run("antimatter.api.app:app", host=host, port=port, log_level="info")
+
+
+@main.group()
+def worker():
+    """Manage Antimatter's Zero-Cloud-Token Background Worker queue & daemon."""
+    pass
+
+
+def _build_cli_worker() -> tuple[SqliteJobQueue, BackgroundWorker]:
+    settings = get_settings()
+    ws = settings.workspace_dir.resolve()
+    queue = SqliteJobQueue(ws / ".antimatter" / "jobs.db")
+    runner = BackgroundWorker(queue=queue, workspace_dir=ws, settings=settings, enable_toast=True)
+    return queue, runner
+
+
+@worker.command("status")
+def worker_status():
+    """Display worker state, GPU headroom telemetry, and queue counts."""
+    queue, runner = _build_cli_worker()
+    try:
+        st = runner.get_status()
+        gpu = st["gpu"]
+        q = st["queue"]
+        table = Table(title="[bold cyan]Antimatter Background Worker Status[/bold cyan]")
+        table.add_column("Metric", style="bold magenta")
+        table.add_column("Value", style="green")
+        table.add_row("State", st["state"].upper())
+        table.add_row("GPU Paused", f"{st['gpu_paused']} ({st['gpu_pause_reason']})")
+        if gpu["available"]:
+            table.add_row("GPU VRAM", f"{gpu['vram_used_mb']} / {gpu['vram_total_mb']} MB ({gpu['utilization_pct']:.1f}%)")
+        else:
+            table.add_row("GPU Telemetry", "Unavailable")
+        table.add_row("Pending / Running", f"{q['counts']['pending']} / {q['counts']['running']}")
+        table.add_row("Completed / Failed", f"{q['counts']['completed']} / {q['counts']['failed']}")
+        table.add_row("Cloud Tokens Saved", f"{q['tokens_saved_estimate']:,}")
+        console.print(table)
+    finally:
+        queue.close()
+
+
+@worker.command("enqueue")
+@click.argument("name")
+@click.option("--kind", type=click.Choice([k.value for k in JobKind]), default=JobKind.DETERMINISTIC_CMD.value)
+@click.option("--command", default="", help="Shell command for deterministic_cmd jobs")
+@click.option("--prompt", default="", help="Prompt for local_llm_task or vlm_audit jobs")
+@click.option("--priority", default=100, help="Lower runs first")
+def worker_enqueue(name: str, kind: str, command: str, prompt: str, priority: int):
+    """Enqueue a new zero-cloud-token background job."""
+    queue, _ = _build_cli_worker()
+    try:
+        payload = {"command": command} if kind == JobKind.DETERMINISTIC_CMD.value else {"prompt": prompt}
+        job = queue.enqueue(name=name, kind=kind, payload=payload, priority=priority)
+        console.print(f"[bold green]Enqueued job {job.id}[/bold green] ({job.kind.value}, priority={job.priority})")
+    finally:
+        queue.close()
+
+
+@worker.command("run-once")
+def worker_run_once():
+    """Claim and run a single eligible job from the background queue."""
+    queue, runner = _build_cli_worker()
+    try:
+        job = asyncio.run(runner.run_once())
+        if job is None:
+            console.print(f"[yellow]No eligible job executed (state={runner.state.value}).[/yellow]")
+        else:
+            console.print(f"[bold cyan]{job.id}[/bold cyan] ({job.name}) -> [bold]{job.status.value.upper()}[/bold]")
+    finally:
+        queue.close()
+
+
+@worker.command("start")
+@click.option("--poll-interval", default=2.0, help="Seconds between queue polls")
+def worker_start(poll_interval: float):
+    """Run the persistent background worker daemon loop."""
+    queue, runner = _build_cli_worker()
+    console.print(f"[bold green]Antimatter Background Worker daemon active (poll={poll_interval}s)...[/bold green]")
+    try:
+        asyncio.run(runner.start_loop(poll_interval_sec=poll_interval))
+    except KeyboardInterrupt:
+        runner.stop()
+        console.print("[yellow]Worker daemon stopped.[/yellow]")
+    finally:
+        queue.close()
+
+
+@worker.command("report")
+@click.option("--hours", default=24.0, help="Lookback window in hours")
+@click.option("--output", type=click.Path(), default=None, help="Optional Markdown file path")
+def worker_report(hours: float, output: str | None):
+    """Generate a daily Markdown wake-up summary report."""
+    queue, runner = _build_cli_worker()
+    try:
+        out_path = Path(output) if output else None
+        md = runner.generate_daily_summary(output_path=out_path, since_hours=hours)
+        console.print(md)
+    finally:
+        queue.close()
 
 
 if __name__ == "__main__":

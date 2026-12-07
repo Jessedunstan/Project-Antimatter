@@ -38,6 +38,7 @@ from antimatter.agent.specialists.vision import VisionFrameInspector
 from antimatter.agent.specialists.media import ComfyUIMediaEngine
 from antimatter.agent.specialists.critic import CodeCriticSpecialist
 from antimatter.agent.specialists.fuzzer import GameQAFuzzer
+from antimatter.worker import BackgroundWorker, JobKind, JobStatus, SqliteJobQueue
 
 
 class RelayConsultRequest(BaseModel):
@@ -55,6 +56,23 @@ class SpeculativePatchRequest(BaseModel):
 class FuzzRunRequest(BaseModel):
     session_id: str = "surface-fuzz"
     num_ticks: int = 15
+
+
+class WorkerEnqueueRequest(BaseModel):
+    name: str
+    kind: JobKind = JobKind.DETERMINISTIC_CMD
+    payload: Dict[str, Any] = {}
+    priority: int = 100
+    tokens_saved_estimate: Optional[int] = None
+
+
+class WorkerPauseRequest(BaseModel):
+    reason: str = "Paused manually via UI/API"
+
+
+class WorkerReportRequest(BaseModel):
+    since_hours: float = 24.0
+    write_to_workspace: bool = False
 
 
 class ChatRequest(BaseModel):
@@ -112,6 +130,13 @@ def create_app() -> FastAPI:
     supervisor = SubagentSupervisor(workspace_root)
     llm_client = LocalLLMClient(settings)
     model_hub = DualModelHub(settings)
+    job_queue = SqliteJobQueue(workspace_root / ".antimatter" / "jobs.db")
+    background_worker = BackgroundWorker(
+        queue=job_queue,
+        workspace_dir=workspace_root,
+        llm_client=llm_client,
+        settings=settings,
+    )
     mcp_clients: list = []
 
     @asynccontextmanager
@@ -120,6 +145,8 @@ def create_app() -> FastAPI:
         try:
             yield
         finally:
+            background_worker.stop()
+            job_queue.close()
             await stop_mcp_servers(mcp_clients)
             mcp_clients.clear()
 
@@ -414,6 +441,71 @@ def create_app() -> FastAPI:
     async def run_fuzzing(req: FuzzRunRequest):
         report = await fuzzer.run_fuzzing_session(session_id=req.session_id, num_ticks=req.num_ticks)
         return report.model_dump()
+
+    # ------------------------------------------------------------------------
+    # 11. ZERO-CLOUD-TOKEN BACKGROUND WORKER QUEUE & DAEMON
+    # ------------------------------------------------------------------------
+    @app.get("/worker/status")
+    def get_worker_status():
+        return background_worker.get_status()
+
+    @app.get("/worker/jobs")
+    def list_worker_jobs(status: Optional[str] = None, limit: int = 50):
+        try:
+            job_status = JobStatus(status) if status else None
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid job status '{status}'")
+        jobs = job_queue.list_jobs(status=job_status, limit=limit)
+        return {"jobs": [j.model_dump() for j in jobs]}
+
+    @app.post("/worker/jobs")
+    def enqueue_worker_job(req: WorkerEnqueueRequest):
+        job = job_queue.enqueue(
+            name=req.name,
+            kind=req.kind,
+            payload=req.payload,
+            priority=req.priority,
+            tokens_saved_estimate=req.tokens_saved_estimate,
+        )
+        return job.model_dump()
+
+    @app.post("/worker/jobs/{job_id}/cancel")
+    def cancel_worker_job(job_id: str):
+        job = job_queue.cancel_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found")
+        return job.model_dump()
+
+    @app.post("/worker/pause")
+    def pause_worker(req: Optional[WorkerPauseRequest] = None):
+        reason = req.reason if req else "Paused manually via UI/API"
+        background_worker.pause(reason=reason)
+        return background_worker.get_status()
+
+    @app.post("/worker/resume")
+    def resume_worker():
+        background_worker.resume()
+        return background_worker.get_status()
+
+    @app.post("/worker/run-once")
+    async def run_worker_once():
+        job = await background_worker.run_once()
+        return {
+            "executed": job is not None,
+            "job": job.model_dump() if job else None,
+            "status": background_worker.get_status(),
+        }
+
+    @app.post("/worker/report")
+    def create_worker_report(req: Optional[WorkerReportRequest] = None):
+        since_hours = req.since_hours if req else 24.0
+        write_to_ws = req.write_to_workspace if req else False
+        out_path = (workspace_root / ".antimatter" / "daily_summary.md") if write_to_ws else None
+        markdown = background_worker.generate_daily_summary(output_path=out_path, since_hours=since_hours)
+        return {
+            "markdown": markdown,
+            "written_to": str(out_path) if out_path else None,
+        }
 
     return app
 
