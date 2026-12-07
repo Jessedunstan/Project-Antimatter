@@ -16,6 +16,7 @@ from antimatter.brain.client import LocalLLMClient
 from antimatter.brain.types import ChatMessage, ChatRole
 from antimatter.core.config import AntimatterSettings, get_settings
 from antimatter.tools.terminal import TerminalSandbox
+from antimatter.worker.blender_3d import run_3d_asset_job
 from antimatter.worker.gpu_guard import GpuGuard
 from antimatter.worker.models import BackgroundJob, JobKind, JobStatus, WorkerState
 from antimatter.worker.queue import SqliteJobQueue
@@ -158,6 +159,8 @@ class BackgroundWorker:
                 updated = await self._execute_local_llm(job)
             elif job.kind == JobKind.VLM_AUDIT:
                 updated = await self._execute_vlm_audit(job)
+            elif job.kind == JobKind.ASSET_3D_GEN:
+                updated = await self._execute_asset_3d_gen(job)
             else:
                 updated = self.queue.fail_job(job.id, f"Unsupported job kind: {job.kind}")
         except Exception as exc:
@@ -276,6 +279,23 @@ class BackgroundWorker:
             model=model,
         )
         return self.queue.complete_job(job.id, output_log=reply.content)  # type: ignore[return-value]
+
+    async def _execute_asset_3d_gen(self, job: BackgroundJob) -> BackgroundJob:
+        result = await run_3d_asset_job(
+            job_id=job.id,
+            name=job.name,
+            payload=job.payload,
+            workspace_dir=self.workspace_dir,
+            timeout_sec=self.settings.max_exec_timeout_sec,
+        )
+        manifest = result["manifest"]
+        log_summary = (
+            f"Generated 3D Asset '{manifest.get('asset_id')}' via {manifest.get('generator')}\n"
+            f"Files: {', '.join(manifest.get('files', []))}\n"
+            f"Geometry: {manifest.get('vertices', 0)} verts / {manifest.get('faces', 0)} faces\n"
+            f"{result.get('log', '')}"
+        )
+        return self.queue.complete_job(job.id, output_log=log_summary)  # type: ignore[return-value]
 
     async def start_loop(self, poll_interval_sec: float = 2.0) -> None:
         """Continuously poll queue and execute eligible jobs until stop() is called."""

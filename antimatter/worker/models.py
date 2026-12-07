@@ -13,6 +13,7 @@ class JobKind(str, Enum):
     DETERMINISTIC_CMD = "deterministic_cmd"  # Layer A: 0 tokens (pytest, dotnet, Godot, scripts)
     LOCAL_LLM_TASK = "local_llm_task"        # Layer B: 0 cloud tokens (Ollama / llama.cpp task)
     VLM_AUDIT = "vlm_audit"                  # Layer B: 0 cloud tokens (local VLM frame audit)
+    ASSET_3D_GEN = "asset_3d_gen"            # Layer B: 0 cloud tokens (headless Blender bpy / 3D pipeline)
 
 
 class JobStatus(str, Enum):

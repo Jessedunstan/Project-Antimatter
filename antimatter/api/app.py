@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from antimatter.agent.loop import AgentReActLoop
@@ -39,6 +39,11 @@ from antimatter.agent.specialists.media import ComfyUIMediaEngine
 from antimatter.agent.specialists.critic import CodeCriticSpecialist
 from antimatter.agent.specialists.fuzzer import GameQAFuzzer
 from antimatter.worker import BackgroundWorker, JobKind, JobStatus, SqliteJobQueue
+from antimatter.worker.blender_3d import (
+    find_blender_executable,
+    launch_blender_with_file,
+    list_generated_3d_assets,
+)
 
 
 class RelayConsultRequest(BaseModel):
@@ -73,6 +78,10 @@ class WorkerPauseRequest(BaseModel):
 class WorkerReportRequest(BaseModel):
     since_hours: float = 24.0
     write_to_workspace: bool = False
+
+
+class AssetOpenRequest(BaseModel):
+    asset_id: str
 
 
 class ChatRequest(BaseModel):
@@ -506,6 +515,46 @@ def create_app() -> FastAPI:
             "markdown": markdown,
             "written_to": str(out_path) if out_path else None,
         }
+
+    # ------------------------------------------------------------------------
+    # 12. 3D ASSET STUDIO (BLENDER BPY & ASSET BUNDLES)
+    # ------------------------------------------------------------------------
+    @app.get("/assets3d")
+    def list_assets_3d():
+        blender_exe = find_blender_executable()
+        assets = list_generated_3d_assets(workspace_root)
+        return {
+            "blender_available": blender_exe is not None,
+            "blender_path": str(blender_exe) if blender_exe else None,
+            "assets": assets,
+        }
+
+    @app.get("/assets3d/{asset_id}/file/{filename}")
+    def get_asset_3d_file(asset_id: str, filename: str):
+        assets_root = (workspace_root / "assets_3d").resolve()
+        target = (assets_root / asset_id / filename).resolve()
+        try:
+            target.relative_to(assets_root)
+        except ValueError:
+            raise HTTPException(status_code=403, detail="Invalid asset file path")
+        if not target.exists() or not target.is_file():
+            raise HTTPException(status_code=404, detail=f"Asset file '{filename}' not found")
+        return FileResponse(target)
+
+    @app.post("/assets3d/open")
+    def open_asset_in_blender(req: AssetOpenRequest):
+        assets_root = (workspace_root / "assets_3d").resolve()
+        blend_file = (assets_root / req.asset_id / "model.blend").resolve()
+        try:
+            blend_file.relative_to(assets_root)
+        except ValueError:
+            raise HTTPException(status_code=403, detail="Invalid asset ID")
+        if not blend_file.exists():
+            raise HTTPException(status_code=404, detail=f"model.blend not found for '{req.asset_id}'")
+        launched = launch_blender_with_file(blend_file)
+        if not launched:
+            raise HTTPException(status_code=503, detail="Blender executable unavailable")
+        return {"status": "launched", "asset_id": req.asset_id, "path": str(blend_file)}
 
     return app
 
